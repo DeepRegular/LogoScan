@@ -31,7 +31,7 @@ pub fn tool(name: &str) -> Command {
     cmd
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,

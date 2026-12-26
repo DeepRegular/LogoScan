@@ -104,10 +104,27 @@ pub fn run(job: &Job, progress: &mut dyn FnMut(&Progress), cancel: &AtomicBool) 
     if job.max_frames < 2 {
         return Err("使うフレーム数は 2 以上にしてください".into());
     }
+    // The box is one place in the picture: in a recording of another size
+    // the logo is elsewhere, and its frames would only spoil the fit.
+    let infos = job
+        .inputs
+        .iter()
+        .map(|p| source::probe(p).map_err(|e| format!("{}: {e}", p.display())))
+        .collect::<Result<Vec<_>, _>>()?;
+    let first = &infos[0];
+    if let Some((p, i)) = job.inputs.iter().zip(&infos).find(|(_, i)| (i.width, i.height) != (first.width, first.height)) {
+        return Err(format!(
+            "{}: 画面の大きさがほかの録画と違います（{}x{}、最初の録画は {}x{}）。同じ大きさの録画だけで解析してください",
+            p.display(),
+            i.width,
+            i.height,
+            first.width,
+            first.height
+        ));
+    }
     let mut scanner = Scanner::new(r.w as usize, r.h as usize, params);
     let mut p = Progress { inputs: job.inputs.len(), ..Default::default() };
-    for (k, input) in job.inputs.iter().enumerate() {
-        let info = source::probe(input).map_err(|e| e.to_string())?;
+    for (k, (input, info)) in job.inputs.iter().zip(&infos).enumerate() {
         let opt = ReadOptions {
             start: job.start,
             duration: job.end.map(|e| e - job.start.unwrap_or(0.0)),
@@ -121,7 +138,7 @@ pub fn run(job: &Job, progress: &mut dyn FnMut(&Progress), cancel: &AtomicBool) 
             Some(e) => e - job.start.unwrap_or(0.0),
             None => info.duration - job.start.unwrap_or(0.0),
         };
-        let mut reader = Reader::open(input, &info, r, &opt).map_err(|e| format!("{}: {e}", input.display()))?;
+        let mut reader = Reader::open(input, info, r, &opt).map_err(|e| format!("{}: {e}", input.display()))?;
         p.input = k;
         let mut read = 0u64;
         while let Some(frame) = reader.next_frame().map_err(|e| format!("{}: {e}", input.display()))? {

@@ -243,7 +243,11 @@ fn cmd_anim(args: &[String]) -> Res {
     job.end = end;
     job.search = search;
     job.threads = threads;
+    if still.as_ref() == Some(&output) {
+        return Err("--still and the output are the same file".into());
+    }
     let t0 = Instant::now();
+    let offsets = anim::range_offsets(&job)?;
     let out = anim::run(
         &job,
         &|p| {
@@ -262,7 +266,8 @@ fn cmd_anim(args: &[String]) -> Res {
     // End the progress line before anything else, an error included.
     eprintln!();
     let out = out?;
-    for (input, s) in inputs.iter().zip(&out.starts) {
+    for ((input, s), offset) in inputs.iter().zip(&out.starts).zip(&offsets) {
+        let s = s + offset;
         eprintln!("  starts at frame {s:5}  {}", input.display());
     }
     let n = out.frames.len();
@@ -294,7 +299,7 @@ fn cmd_anim(args: &[String]) -> Res {
     eprintln!("wrote {}", output.display());
     let ldp_name = output.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // Only a sample: the logo data is written whether or not it can be.
-    match lgdscan::avs::write(&sample, &lgdscan::avs::moving(&ldp_name, logos.len(), out.hold)) {
+    match lgdscan::avs::write_sample(&sample, &lgdscan::avs::moving(&ldp_name, logos.len(), out.hold)) {
         Ok(()) => eprintln!("wrote {} (a sample script for delogomod)", sample.display()),
         Err(e) => eprintln!("warning: no sample script: {e}"),
     }
@@ -347,11 +352,17 @@ fn cmd_avs(args: &[String]) -> Res {
         let fades = lgdscan::spans::Fades { fadein, fadeout };
         lgdscan::avs::still(&name, fades)
     };
+    // Named, it is meant; beside the logo, a script may be the user's own.
+    let named = output.is_some();
     let output = output.unwrap_or_else(|| lgdscan::avs::path_for(&logo));
     if output == logo {
         return Err("the script would overwrite the logo file".into());
     }
-    lgdscan::avs::write(&output, &text)?;
+    if named {
+        lgdscan::avs::write(&output, &text)?;
+    } else {
+        lgdscan::avs::write_sample(&output, &text)?;
+    }
     eprintln!("wrote {}", output.display());
     Ok(())
 }
@@ -378,6 +389,9 @@ fn cmd_spans(args: &[String]) -> Res {
         }
     }
     let [logo_path, input] = paths.as_slice() else { return Err("give the .lgd and one input".into()) };
+    if logo_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ldp")) {
+        return Err("spans takes the .lgd of a still logo, not an .ldp".into());
+    }
     let logo = load(logo_path)?.into_iter().next().ok_or("no logo in the file")?;
     let info = source::probe(input)?;
     let duration = end.map(|e| e - start.unwrap_or(0.0));
@@ -418,8 +432,15 @@ fn cmd_spans(args: &[String]) -> Res {
     let call = lgdscan::spans::erase_call(&name, &spans, offset, interlaced);
     println!("{call}");
     let sample = lgdscan::avs::path_for(logo_path);
-    lgdscan::avs::write(&sample, &lgdscan::avs::still(&name, fades))?;
-    eprintln!("wrote the sample {}", sample.display());
+    // Only a sample: what was measured is out already.
+    if sample == *logo_path {
+        eprintln!("warning: no sample script: it would overwrite the logo file");
+    } else {
+        match lgdscan::avs::write_sample(&sample, &lgdscan::avs::still(&name, fades)) {
+            Ok(()) => eprintln!("wrote the sample {}", sample.display()),
+            Err(e) => eprintln!("warning: no sample script: {e}"),
+        }
+    }
     Ok(())
 }
 

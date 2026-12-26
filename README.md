@@ -44,7 +44,9 @@ then on `PATH`.
 lgdscan-gui recording.ts [logo.lgd]
 ```
 
-Recordings can also be dropped on the window (hold Shift to add to the inputs instead of replacing them).
+Recordings can also be dropped on the window; they are added to the ones already open. **開く…** (Open…)
+replaces them. Click a name in the list to show that recording: finding the logo and measuring where it shows
+read the one shown.
 
 1. **Find the logo.** 120 keyframes spread over the recording are read and the box is placed on the most
    logo-like spot. Other candidates are listed; moving *edge share* or *margin* recomputes them on the spot.
@@ -53,17 +55,20 @@ Recordings can also be dropped on the window (hold Shift to add to the inputs in
    - Arrow keys move it by one pixel; Shift+arrows change its width and height.
    - The wheel zooms, a right or middle drag pans, a right double-click or *Fit* shows the whole picture.
      Past 2× the pixels are shown as they are.
-3. **Analyse.** When it finishes, the logo appears on a checkerboard — in its own colours, as translucent as
+3. **Analyse**, with the button at the bottom right. The inputs and the logo's position fold to a line each;
+   click a heading to open it. The threshold and the like are under **詳細設定** (Details). When it finishes, the logo appears on a checkerboard — in its own colours, as translucent as
    it is — and the picture switches to the logo removed. Move the slider to see how it holds up on other scenes.
+   Change the box or a setting afterwards and the results say what they were analysed with.
 4. Name the logo. **ロゴの出る区間とフェードを測る** (Measure where the logo shows and how it fades) reads the
    recording again (see "Where the logo is on screen" below); the call in the results takes the measured fades
    (`fadein`, `fadeout`). Skip it if you do not need the fades.
-5. **Save**. The sample .avs takes the measured fades too.
+5. **Save**. The sample .avs takes the measured fades too, and is rewritten if you measure after saving. The call
+   in the results then names the file as saved.
 6. **この録画用の .avs を保存…** (Save an .avs for this recording) writes that recording's own script, one call
    per stretch measured, if you want one.
 
-For a moving logo, switch *Analyse* to **Moving logo** (see "A logo that moves" below). Open many recordings
-(*Add…*, or drop with Shift held), box the area the animation passes through and press **Analyse**. The result
+For a moving logo, switch to **Moving logo** at the top right (see "A logo that moves" below). Open many recordings
+(*Add…*, or drop them on the window), box the area the animation passes through and press **Analyse**. The result
 has a slider through the frames of the animation; pick a recording from the list of start frames to see that
 frame of it with the logo removed. **Save (.ldp)…** writes all the frames, **Save the still logo (.lgd)…** the
 logo it settles into. Opening an .ldp shows its frames.
@@ -75,8 +80,8 @@ lgdscan scan recording.ts --rect 1700,34,157,45 -o logo.lgd -n MyLogo
 ```
 
 `--rect` is X,Y,width,height. Leave a little space around the logo: the outermost one-pixel ring of the box
-is read as background, so the logo must not touch it. Any number of inputs may be given; more of them give
-the background a wider range of colours and a steadier result.
+is read as background, so the logo must not touch it. Any number of inputs may be given; more of them,
+all of one picture size, give the background a wider range of colours and a steadier result.
 
 | Option | Default | |
 |---|---|---|
@@ -174,14 +179,16 @@ is found; delogomod's fade (a straight ramp down over the last `fadeout` frames 
 middle value over all recordings. On the 72 recordings here the depth stays at 0.99 up to frame 209 and falls to
 nothing at 234. The example that comes with delogomod (`end=start+218, fadeout=28`) would start fading these
 while the logo is still at full strength. Recordings that stop before the logo is gone give no `end` and
-`fadeout` (a warning says so). lgdscan counts frames from the first one it decodes; depending on how AviSynth opens the
+`fadeout` (a warning says so). Start frames count from the
+recording's first picture, with `--start` too; depending on how AviSynth opens the
 file, the count may start a frame or two apart, so check the result.
 
 ### Sample scripts
 
 Each logo file gets a sample of how to use it, an .avs of the same name (CP932, CRLF line ends). `lgdscan anim`
 always writes one beside the .ldp and `lgdscan spans` beside the .lgd; the window writes one on saving while
-*also write a sample .avs* is ticked, and again when **ロゴの出る区間とフェードを測る** (Measure where the logo shows and how it fades) finishes after the save;
+*also write a sample .avs* is ticked, and again when **ロゴの出る区間とフェードを測る** (Measure where the logo shows and how it fades) finishes after the save. A script of
+your own under that name (one with a line that is not a comment) is left alone.
 `lgdscan avs logo.ldp --end 232 --fadeout 22` or `lgdscan avs logo.lgd --fadein 21 --fadeout 28` writes one afterwards.
 
 For an .ldp it is a plain call of delogomod's `EraseLogomod`, with the measured `end` and `fadeout`:

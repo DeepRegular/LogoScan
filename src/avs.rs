@@ -75,7 +75,27 @@ pub fn path_for(logo: &Path) -> std::path::PathBuf {
     logo.with_extension("avs")
 }
 
-/// Writes a sample in CP932, which AviSynth reads scripts in.
+/// Writes the sample beside a logo file, over an older sample but never over
+/// a script of the user's: one with a line that is not a comment, which the
+/// samples do not have.
+pub fn write_sample(path: &Path, text: &str) -> Result<(), String> {
+    if let Ok(old) = std::fs::read(path) {
+        if !is_sample(&crate::lgd::decode_name(&old)) {
+            return Err(format!("{} は自分で書いたスクリプトのようなので、上書きしませんでした", path.display()));
+        }
+    }
+    write(path, text)
+}
+
+fn is_sample(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    match lines.next() {
+        None => true,
+        Some(first) => first.starts_with('#') && first.contains("lgdscan が書きました") && lines.all(|l| l.starts_with('#')),
+    }
+}
+
+/// Writes a script in CP932, which AviSynth reads scripts in.
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
     let mut bad = String::new();
     let mut out = Vec::with_capacity(text.len() * 2);
@@ -100,6 +120,18 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_of_ones_own_is_not_a_sample() {
+        let t = still("a.lgd", Fades::default());
+        assert!(is_sample(&t));
+        assert!(is_sample(&moving("a.ldp", 10, None)));
+        // A call put to use, or a script that was never ours.
+        assert!(!is_sample(&t.replace("#EraseLOGO", "EraseLOGO")));
+        assert!(!is_sample("MySource(\"x\")\r\n"));
+        assert!(!is_sample("# my notes\r\n"));
+        assert!(!is_sample(&recording("a.lgd", "v.ts", "EraseLOGO()")));
+    }
 
     #[test]
     fn moving_sample_carries_the_measured_hold() {

@@ -100,12 +100,21 @@ fn for_inputs<T: Send>(
 }
 
 /// Hands every frame to `each` until it returns false.
-fn read_all(input: &Input, rect: Rect, opt: &ReadOptions, mut each: impl FnMut(usize, Frame) -> bool) -> Result<usize, String> {
+fn read_all(
+    input: &Input,
+    rect: Rect,
+    opt: &ReadOptions,
+    cancel: &AtomicBool,
+    mut each: impl FnMut(usize, Frame) -> bool,
+) -> Result<usize, String> {
     let mut rd = Reader::open(&input.path, &input.info, rect, opt).map_err(|e| format!("{}: {e}", input.path.display()))?;
     let mut n = 0;
     while let Some(f) = rd.next_frame().map_err(|e| format!("{}: {e}", input.path.display()))? {
         let go = each(n, f);
         n += 1;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("中止しました".into());
+        }
         if !go {
             break;
         }
@@ -775,6 +784,21 @@ fn mismatch(f: &Frame, bg: &Planes) -> f32 {
     *d.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1
 }
 
+/// Per input, the frame the range starts on, counted from the recording's
+/// first picture: what to add to `AnimOutcome::starts`, which count from the
+/// range, for the frame numbers of a script.
+pub fn range_offsets(job: &AnimJob) -> Result<Vec<i64>, String> {
+    let Some(s) = job.start else { return Ok(vec![0; job.inputs.len()]) };
+    job.inputs
+        .iter()
+        .map(|p| {
+            let at = |e: std::io::Error| format!("{}: {e}", p.display());
+            let info = source::probe(p).map_err(at)?;
+            Ok(source::clock_frame(&info, source::first_picture(p).map_err(at)?, s) as i64)
+        })
+        .collect()
+}
+
 pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &AtomicBool) -> Result<AnimOutcome, String> {
     let r = job.rect;
     if r.w < 16 || r.h < 16 {
@@ -826,7 +850,7 @@ pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &At
     begin(Stage::Align);
     let lo = for_inputs(&inputs, job.threads, cancel, &|_, input| {
         let mut v = Vec::new();
-        read_all(input, r, &opt, |_, f| {
+        read_all(input, r, &opt, cancel, |_, f| {
             v.push(cells(&f.y, w, h));
             true
         })?;
@@ -857,7 +881,7 @@ pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &At
         let mut count = vec![0u32; w * h];
         let mut frames = 0u32;
         let mut luma = vec![0u8; w * h];
-        read_all(input, r, &opt, |f, fr| {
+        read_all(input, r, &opt, cancel, |f, fr| {
             let t = f as i64 - off[c];
             if t >= still_from && (t - still_from) % 4 == 0 {
                 for (o, v) in luma.iter_mut().zip(&fr.y) {
@@ -917,13 +941,21 @@ pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &At
     let turn = std::sync::Condvar::new();
     for_inputs(&inputs, job.threads, cancel, &|c, input| {
         let mut mine = Vec::new();
-        let read = read_all(input, r, &opt, |f, fr| {
+        let read = read_all(input, r, &opt, cancel, |f, fr| {
             if f as i64 - off[c] >= still_from {
                 mine.push(crop(&fr, w, still_rect));
             }
             true
         });
-        let mut s = turn.wait_while(scanner.lock().unwrap(), |s| s.1 != c).unwrap();
+        // Not for ever: once cancelled, a recording whose turn comes first
+        // may never be read.
+        let mut s = scanner.lock().unwrap();
+        while s.1 != c {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("中止しました".into());
+            }
+            s = turn.wait_timeout(s, std::time::Duration::from_millis(100)).unwrap().0;
+        }
         // Passed on even after an error, so the others do not wait for ever.
         s.1 += 1;
         if read.is_ok() {
@@ -993,7 +1025,7 @@ pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &At
             // The frames this recording contributes, by aligned time.
             let want = |t: i64| (pre[0]..=k1).contains(&t) || post.contains(&t);
             let mut got: Vec<(i64, Frame)> = Vec::new();
-            read_all(input, r, &opt, |f, fr| {
+            read_all(input, r, &opt, cancel, |f, fr| {
                 let t = f as i64 - off[c];
                 if want(t) {
                     got.push((t, fr));
@@ -1273,7 +1305,7 @@ pub fn run(job: &AnimJob, progress: &(dyn Fn(&AnimProgress) + Sync), cancel: &At
         let band = edge_band(&still);
         let depths = for_inputs(&inputs, job.threads, cancel, &|c, input| {
             let mut v = Vec::new();
-            read_all(input, srect, &opt, |f, fr| {
+            read_all(input, srect, &opt, cancel, |f, fr| {
                 let t = f as i64 - off[c];
                 if t > rest {
                     v.push((t - a0, depth(&still, &fr.y, &band)));
